@@ -1,10 +1,13 @@
+from pathlib import Path
+
 import pickle
 import pandas as pd
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-model_file = 'models\model_alpha=1.0.bin'
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+model_file = PROJECT_ROOT / 'models' / 'final_model.bin'
 
 
 app = FastAPI(title = 'Customer churn prediction API')
@@ -44,13 +47,13 @@ def predict_churn(customer: Customer):
     customer_data = pd.DataFrame([customer.model_dump()])
 
     customer_data = customer_data.drop(columns='customerid')
-    y_pred = churn_model.predict_proba(customer_data)[0,1]
+    churn_probability = churn_model.predict_proba(customer_data)[0,1]
 
-    churn = int(y_pred >= 0.5)
+    churn = churn_probability >= 0.5
 
     result = {
         'customerid': customer.customerid,
-        'churn_probability': float(y_pred),
+        'churn_probability': float(churn_probability),
         'churn': bool(churn)
     }
 
