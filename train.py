@@ -1,4 +1,6 @@
 import os
+from pathlib import Path
+
 import pickle
 import pandas as pd
 import numpy as np
@@ -15,33 +17,45 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 DATA_URL = 'https://raw.githubusercontent.com/alexeygrigorev/mlbookcamp-code/master/chapter-03-churn-prediction/WA_Fn-UseC_-Telco-Customer-Churn.csv'
 
+PROJECT_ROOT = Path(__file__).resolve().parent
 
-# params
-alpha = 1.0
-n_splits = 5
+DATA_PATH = PROJECT_ROOT / 'data' / 'Telco-Customer-Churn.csv'
 
-os.makedirs('models', exist_ok=True)
-output_file = f'models/model_alpha={alpha}.bin'
+MODEL_DIR = PROJECT_ROOT / 'models'
+MODEL_DIR.mkdir(exist_ok=True)
+
+output_file = MODEL_DIR / f'model_churn.bin'
 
 # download data
 # df = pd.read_csv(DATA_URL)
 
-df = pd.read_csv('data/Telco-Customer-Churn.csv')
+#params
+alpha=0
+n_splits=5
 
-df.columns = df.columns.str.lower().str.strip().str.replace(' ', '_')
-df.totalcharges = pd.to_numeric(df.totalcharges, errors='coerce')
-df.totalcharges = df.totalcharges.fillna(0)
+PROJECT_ROOT = Path(__file__).resolve().parent
 
-categorical_all = df.select_dtypes(include=['object', 'str']).columns.tolist()
+DATA_PATH = PROJECT_ROOT / 'data' / 'Telco-Customer-Churn.csv'
 
-for c in categorical_all:
-    df[c] = df[c].str.lower().str.replace(' ', '_')
 
-df.churn = (df.churn == 'yes').astype(int)
+def data_prep(data_path=DATA_PATH):
+    df = pd.read_csv(data_path)
 
+    df.columns = df.columns.str.lower().str.strip().str.replace(' ', '_')
+    df.totalcharges = pd.to_numeric(df.totalcharges, errors='coerce')
+    df.totalcharges = df.totalcharges.fillna(0)
+
+    categorical_all = df.select_dtypes(include=['object', 'str']).columns.tolist()
+
+    for c in categorical_all:
+        df[c] = df[c].str.lower().str.replace(' ', '_')
+
+    df.churn = (df.churn == 'yes').astype(int)
+    return df
 
 def split_60_20_20(df):
 
+    df = data_prep(DATA_PATH)
     # train test split
     data  = df.drop(columns='customerid')
 
@@ -110,7 +124,7 @@ def predict(data, model):
 
 # train the model with cross validation
 
-def train_with_cv(X_train_val, y_train_val, n_splits, alpha=alpha):
+def train_with_cv(X_train_val, y_train_val, n_splits=5, alpha=alpha):
     kfold = StratifiedKFold(n_splits = n_splits, shuffle=True, random_state=42)
 
     scores = []
@@ -128,7 +142,7 @@ def train_with_cv(X_train_val, y_train_val, n_splits, alpha=alpha):
         y_fold_val = y_train_val.iloc[val_idx]    
 
         # Train model
-        model = train(X_fold_train, y_fold_train)
+        model = train(X_fold_train, y_fold_train, alpha=alpha)
 
         # Predict probabilities
         y_pred = model.predict_proba(X_fold_val)[:, 1]
@@ -144,20 +158,41 @@ def train_with_cv(X_train_val, y_train_val, n_splits, alpha=alpha):
     print('Alpha=%s %.3f +- %.3f' % (alpha, np.mean(scores), np.std(scores)))
     return scores
 
+alpha_values = [0.001, 0.01, 0.1, 0, 1, 10]
+def compare_regularization(X_train_val, y_train_val, alpha_values=alpha_values, n_splits=5):
+    # Check regularization
+    results_reg = []
+    for alpha in alpha_values:
+        scores = train_with_cv(
+            X_train_val,
+            y_train_val,
+            n_splits=n_splits,
+            alpha=alpha
+        )
 
-X_train, y_train, X_val, y_val, X_test, y_test, X_train_val, y_train_val = split_60_20_20(df)
+        results_reg.append({
+            'alpha': alpha,
+            'mean_auc': np.mean(scores),
+            'std_auc': np.std(scores)
+        })
+    results_df = pd.DataFrame(results_reg)
+    results_df['auc_diff'] = (
+    results_df['mean_auc'] - results_df['mean_auc'].max()
+    )
 
-scores = train_with_cv(X_train_val, y_train_val, n_splits)
+    results_df['auc_diff_abs'] = results_df['auc_diff'].abs()
 
-final_model = train(X_train_val, y_train_val)
-y_pred = final_model.predict_proba(X_test)[:, 1]
+    sorted_results = results_df.sort_values('mean_auc', ascending=False)
 
-test_auc = roc_auc_score(y_test, y_pred)
+    return sorted_results
 
-print(f'Test AUC: {test_auc:.4f}')
 
-# Save the model
-with open(output_file, 'wb') as f_out:
-    pickle.dump(final_model, f_out)
+def save_the_model(final_model, output_file):
+    output_file = Path(output_file)
+    output_file.parent.mkdir(parents=True, exist_ok=True)
 
-print(f'the model is saved to {output_file}')
+    # Save the model
+    with open(output_file, 'wb') as f_out:
+        pickle.dump(final_model, f_out)
+
+    print(f'the model is saved to {output_file}')
